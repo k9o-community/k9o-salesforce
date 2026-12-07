@@ -1,0 +1,633 @@
+openapi: "3.1.0"
+info:
+  title: Salesforce Runtime API
+  description: |
+    Runtime API of the Salesforce extension. The extension serves one route, `GET /sync/status`, which returns one connected org's record counts and change-channel state from the project's own tables and makes no Salesforce call. The other paths are declared in this specification; each says "No handler is registered for this operation."
+
+    Requests run in the authenticated project context; the gateway forwards the caller's credentials.
+  version: "1.0.10"
+  contact:
+    name: Kilimanjaro
+    url: https://kilimanjaro.dev
+
+servers:
+  - url: "{baseUrl}/@{projectSlug}/extensions/salesforce/v1"
+    description: Salesforce runtime API (project-scoped, v2.5.68 URL grammar)
+    variables:
+      baseUrl:
+        default: "https://{orgSlug}.api.k9o.io"
+        description: Org-scoped API base per subdomain routing mode
+      projectSlug:
+        default: "my-project"
+        description: Project slug (kebab-case; `[a-z][a-z0-9-]{1,62}`)
+
+tags:
+  - name: install
+    description: Connecting and removing an org (no handler is registered)
+  - name: streaming
+    description: Change-event ingress (no handler is registered)
+  - name: outbound
+    description: Create and update Salesforce records (no handler is registered)
+  - name: soql
+    description: SOQL queries (no handler is registered)
+  - name: sync
+    description: Sync status (served), backfill and rollup (no handler is registered)
+  - name: tokens
+    description: Token refresh (no handler is registered)
+  - name: configure
+    description: Configuration (no path)
+  - name: webhook
+    description: Webhook ingress (no handler is registered)
+
+paths:
+
+  /install:
+    post:
+      operationId: install_create
+      x-k9o-method: "lifecycle.install"
+      summary: "Install through Salesforce OAuth"
+      description: |
+        No handler is registered for this operation.
+        The Console owns connecting an org; this extension has no install route.
+      tags: [install]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [oauth_code, redirect_uri]
+              properties:
+                oauth_code: { type: string }
+                redirect_uri: { type: string, format: uri }
+                state: { type: string }
+      responses:
+        "200":
+          description: Installed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  installation_id: { type: string }
+                  account_id: { type: string }
+                  installed_at: { type: integer, format: int64 }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /uninstall:
+    post:
+      operationId: install_remove
+      x-k9o-method: "lifecycle.uninstall"
+      summary: "Uninstall and revoke the OAuth grant"
+      description: |
+        No handler is registered for this operation.
+        The Console owns removing an org; this extension has no uninstall route.
+      tags: [install]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [installation_id]
+              properties:
+                installation_id: { type: string }
+      responses:
+        "200":
+          description: Uninstalled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  removed: { type: boolean }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /webhook:
+    post:
+      operationId: webhook_receive
+      x-k9o-method: "webhooks.receive"
+      summary: "Receive a Salesforce webhook event"
+      description: |
+        No handler is registered for this operation.
+        The manifest declares no webhook ingress and the function registers no webhook path.
+      tags: [webhook]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: |
+                Raw Salesforce webhook payload (vendor-specific shape; refer to
+                Salesforce webhook docs for canonical shapes per event type).
+              additionalProperties: true
+      responses:
+        "200":
+          description: Event processed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event_id: { type: string }
+                  processed: { type: boolean }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /sync/status:
+    get:
+      operationId: sync_status_get
+      x-k9o-method: "sync.status"
+      summary: Get the connection and sync state of one connected Salesforce org
+      description: Reads the project's own tables; makes no Salesforce call. Never returns tokens, the instance URL, scopes or error text.
+      tags: [sync]
+      parameters:
+        - name: salesforce_org_id
+          in: query
+          required: true
+          description: The connected Salesforce org id (00D...).
+          schema: { type: string }
+      responses:
+        "200":
+          description: Sync state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncState" }
+        "400":
+          description: salesforce_org_id missing
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+        "404":
+          description: No such Salesforce org connected
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /sync/backfill:
+    post:
+      operationId: sync_backfill_trigger
+      x-k9o-method: "sync.backfill"
+      summary: "Trigger a backfill for one resource type"
+      description: |
+        No handler is registered for this operation.
+        This operation back-fills nothing.
+      tags: [sync]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [installation_id, resource_type]
+              properties:
+                installation_id: { type: string }
+                resource_type:
+                  type: string
+                  description: |
+                    Vendor-specific resource type identifier (e.g. for Stripe:
+                    "customers" / "subscriptions" / "invoices"; for Slack:
+                    "channels" / "users"; refer to extension manifest schema.tables
+                    for the canonical list).
+                from_timestamp: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: Backfill queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job_id: { type: string }
+                  queued_at: { type: integer, format: int64 }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /streaming/cdc:
+    post:
+      operationId: streaming_cdc_receive
+      x-k9o-method: "cdc.receive"
+      summary: "Receive a Salesforce change-event envelope"
+      description: |
+        No handler is registered for this operation.
+        No route receives change events.
+
+        Feature-flag-enforced: `enabled_event_types` filters channels;
+        `derived_event_emission_enabled` gates derived events.
+      tags: [streaming]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CometDEventPayload" }
+      responses:
+        "200":
+          description: Accepted (or accepted=false with reason)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CometDEventResult" }
+        "410":
+          description: Replay-gap; SOQL backfill recovery required
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /outbound/{sobject}:
+    post:
+      operationId: outbound_sobject_create
+      x-k9o-method: "records.create"
+      summary: "Create an account, contact, opportunity or lead"
+      description: |
+        No handler is registered for this operation.
+        This operation makes no call to Salesforce.
+      tags: [outbound]
+      parameters:
+        - name: sobject
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [accounts, contacts, opportunities, leads]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Per-sobject field shape (camelCase mapped to Salesforce SObject API names)
+      responses:
+        "200":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, success]
+                properties:
+                  id: { type: string, description: "Salesforce 18-char Id" }
+                  success: { type: boolean }
+        default:
+          description: Error (SALESFORCE_* typed binding)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /outbound/opportunities/update-with-mc:
+    post:
+      operationId: outbound_opportunity_update_with_mc
+      x-k9o-method: "opportunities.updateWithMc"
+      summary: "Update an opportunity"
+      description: |
+        No handler is registered for this operation.
+        This operation makes no call to Salesforce.
+
+        Returns `{applied: true}` synchronously when allowed; `{applied: false, pending: true, pending_id, estimated_resolution_at}`
+        when queued for human approval; `{applied: false, rejected: true, reason}` when policy denies.
+
+        Emits `outbound_api.proposed` (before evaluation) + `outbound_api.applied/rejected/failed` after.
+      tags: [outbound]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpportunityUpdateMcPayload" }
+      responses:
+        "200":
+          description: Applied / pending / rejected (see body discriminator)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpportunityUpdateMcResult" }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /soql/query:
+    post:
+      operationId: soql_query
+      x-k9o-method: "queries.execute"
+      summary: "Run a SOQL query"
+      description: |
+        No handler is registered for this operation.
+        This operation makes no call to Salesforce.
+
+        Feature-flag-enforced: `soql_passthrough_enabled` (throws
+        `SALESFORCE_FEATURE_DISABLED` 400 when false); `soql_max_records_per_query`
+        truncates records[] with `truncated_by_flag: true` signal in result envelope.
+
+        Per-call emit of `soql_query.executed` audit (interim; aggregated into hourly
+        rollup via `/sync/rollup-tick`).
+      tags: [soql]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [soql]
+              properties:
+                soql: { type: string, description: "SELECT clause; e.g. SELECT Id, Name FROM Account LIMIT 200" }
+      responses:
+        "200":
+          description: Query result page
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SoqlResult" }
+        "400":
+          description: Disabled by feature flag OR invalid SOQL
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /tokens/refresh-tick:
+    post:
+      operationId: tokens_refresh_tick
+      x-k9o-method: "tokens.refresh"
+      summary: "Refresh Salesforce tokens"
+      description: |
+        No handler is registered for this operation.
+        The extension holds no Salesforce credential and runs no scheduled step.
+
+        Emits `extension.salesforce.token.rotated` on success; `token.expired`
+        + throws `SALESFORCE_TOKEN_REFRESH_FAILED` 503 on failure.
+      tags: [tokens]
+      responses:
+        "200":
+          description: Tick result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  refreshed: { type: boolean }
+                  reason: { type: string, enum: [still_valid, refreshed] }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+  /sync/rollup-tick:
+    post:
+      operationId: sync_rollup_tick
+      x-k9o-method: "sync.rollup"
+      summary: "Roll up hourly SOQL counts"
+      description: |
+        No handler is registered for this operation.
+        The extension runs no scheduled step.
+      tags: [sync]
+      responses:
+        "200":
+          description: Tick result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  flushed_buckets: { type: integer }
+                  total_queries: { type: integer }
+                  total_records: { type: integer }
+        default:
+          description: Error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/K9oErrorEnvelope" }
+
+components:
+  schemas:
+
+    K9oErrorEnvelope:
+      type: object
+      description: |
+        Error body: a code and a message, with an optional correlation id and details.
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        correlation_id: { type: string }
+        details:
+          type: object
+          additionalProperties: true
+
+    SyncState:
+      type: object
+      description: |
+        Connection and sync state of one connected Salesforce org, built from an allowlist of fields.
+      required: [salesforce_org_id, environment, event_count, account_count, contact_count, opportunity_count, lead_count, lag_events, last_sync_failed, channels]
+      properties:
+        salesforce_org_id: { type: string }
+        environment: { type: string, enum: [production, sandbox] }
+        installed_at: { type: integer, format: int64, description: "Unix seconds" }
+        last_event_at: { type: integer, format: int64, description: "Unix seconds" }
+        event_count: { type: integer }
+        account_count: { type: integer }
+        contact_count: { type: integer }
+        opportunity_count: { type: integer }
+        lead_count: { type: integer }
+        lag_events: { type: integer, description: "Sum of channel lag" }
+        last_sync_failed: { type: boolean, description: "Any channel recorded an error; the error text is never returned" }
+        channels:
+          type: array
+          items:
+            type: object
+            required: [channel, lag_events, last_sync_failed]
+            properties:
+              channel: { type: string }
+              lag_events: { type: integer }
+              last_event_at: { type: integer, format: int64, description: "Unix seconds" }
+              last_sync_failed: { type: boolean }
+
+    CometDEventPayload:
+      type: object
+      description: |
+        CometD Platform Event / CDC envelope delivered by the gateway substrate
+        subscriber bridge (no handler is registered). Carries the envelope, the resolved
+        salesforce_org_id, the prior entity snapshot for derived-event diffing,
+        and the resolved feature flags. The replayId cursor is not part of the payload: the extension reads it from salesforce_subscription_cursors.
+      required: [envelope, salesforce_org_id]
+      properties:
+        envelope:
+          type: object
+          description: Raw CometD envelope from Salesforce Streaming API
+          required: [channel, data]
+          properties:
+            channel:
+              type: string
+              enum:
+                - "/data/AccountChangeEvent"
+                - "/data/ContactChangeEvent"
+                - "/data/OpportunityChangeEvent"
+                - "/data/LeadChangeEvent"
+            data:
+              type: object
+              required: [event, payload]
+              properties:
+                event:
+                  type: object
+                  required: [replayId]
+                  properties:
+                    replay_id:
+                description: The event replay id as Salesforce delivered it.
+                oneOf: [{ type: integer }, { type: string, pattern: "^(0|[1-9][0-9]{0,18})$" }]
+                payload:
+                  type: object
+                  required: [ChangeEventHeader]
+                  additionalProperties: true
+                  properties:
+                    ChangeEventHeader:
+                      type: object
+                      required: [entityName, recordIds, changeType, commitTimestamp, commitUser]
+                      properties:
+                        entityName:
+                          type: string
+                          enum: [Account, Contact, Opportunity, Lead]
+                        recordIds:
+                          type: array
+                          items: { type: string }
+                        changeType:
+                          type: string
+                          enum: [CREATE, UPDATE, DELETE, UNDELETE, GAP_CREATE, GAP_UPDATE, GAP_DELETE, GAP_OVERFLOW]
+                        commitTimestamp: { type: integer, format: int64 }
+                        commitUser: { type: string }
+        salesforce_org_id: { type: string, description: "00Dxx... 18-char org Id" }
+        prior_snapshot:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: |
+            Prior entity snapshot for derived-event diffing (null on first event for this record). Fields, all optional (an absent field reads as no prior state): stage_name, is_closed, is_won, is_converted, converted_account_id, converted_contact_id, converted_opportunity_id.
+        flags:
+          type: object
+          additionalProperties: true
+          description: Resolved feature flags
+
+    CometDEventResult:
+      type: object
+      required: [accepted]
+      properties:
+        accepted: { type: boolean }
+        reason:
+          type: string
+          description: "Set when accepted=false; e.g. duplicate replayId, malformed_cursor, malformed_replay_id, channel_disabled_by_enabled_event_types_flag"
+        event:
+          type: object
+          additionalProperties: true
+          description: "Normalised event for runtime materialisation: object_type, action, salesforce_org_id, record_id, record, replay_id, channel, change_type, commit_timestamp_ms, received_at_ms"
+        derived:
+          type: array
+          items:
+            type: object
+            required: [type, salesforce_org_id, record_id, channel, replay_id]
+            properties:
+              type:
+                type: string
+                enum: [opportunity.stage_changed, opportunity.closed_won, opportunity.closed_lost, lead.converted]
+              salesforce_org_id: { type: string }
+              record_id: { type: string }
+              channel: { type: string }
+              replay_id:
+                description: The event replay id as Salesforce delivered it.
+                oneOf: [{ type: integer }, { type: string, pattern: "^(0|[1-9][0-9]{0,18})$" }]
+              data:
+                type: object
+                additionalProperties: true
+        cursor:
+          $ref: "#/components/schemas/SubscriptionCursor"
+
+    SubscriptionCursor:
+      type: object
+      description: Returned by the extension for the runtime to persist; the extension reads the stored row itself and ignores any cursor in the request.
+      required: [salesforce_org_id, channel, last_replay_id]
+      properties:
+        salesforce_org_id: { type: string }
+        channel: { type: string }
+        last_replay_id:
+          description: |
+            Decimal string, so the runtime persists the BIGINT column with no precision loss (a replay id can exceed 2^53). On input the stored value is a non-negative integer number or a canonical decimal string (no sign, no leading zero, at most 19 digits). The column default -1 means no events processed yet and is accepted only as that sentinel.
+          oneOf: [{ type: integer }, { type: string, pattern: "^(-1|0|[1-9][0-9]{0,18})$" }]
+
+    OpportunityUpdateMcPayload:
+      type: object
+      required: [input, flags, bulk_updates_this_hour]
+      properties:
+        input:
+          type: object
+          required: [opportunity_id]
+          properties:
+            opportunity_id: { type: string }
+            stage_name: { type: string }
+            amount: { type: number }
+            close_date: { type: string, format: date }
+            probability: { type: integer }
+        flags:
+          type: object
+          additionalProperties: true
+        bulk_updates_this_hour:
+          type: integer
+          description: Pre-computed from salesforce_bulk_update_counter sliding-hour count
+
+    OpportunityUpdateMcResult:
+      oneOf:
+        - type: object
+          required: [applied]
+          properties:
+            applied: { type: boolean, enum: [true] }
+        - type: object
+          required: [applied, pending, pending_id]
+          properties:
+            applied: { type: boolean, enum: [false] }
+            pending: { type: boolean, enum: [true] }
+            pending_id: { type: string }
+            estimated_resolution_at:
+              type: string
+              format: date-time
+              nullable: true
+        - type: object
+          required: [applied, rejected, reason]
+          properties:
+            applied: { type: boolean, enum: [false] }
+            rejected: { type: boolean, enum: [true] }
+            reason: { type: string }
+
+    SoqlResult:
+      type: object
+      required: [total_size, done, records, next_records_url]
+      properties:
+        total_size: { type: integer }
+        done: { type: boolean }
+        records:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        next_records_url: { type: string }
+        truncated_by_flag:
+          type: boolean
+          description: Set when records[] was truncated by soql_max_records_per_query flag

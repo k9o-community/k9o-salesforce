@@ -1,0 +1,26 @@
+{
+  "name": "@k9o-ext/salesforce",
+  "version": "1.3.5",
+  "description": "Read-only Salesforce sync status route and Console page for Kilimanjaro Extensions",
+  "type": "module",
+  "main": "src/main.ts",
+  "types": "src/main.ts",
+  "scripts": {
+    "prepare": "sh scripts/setup-git-hooks.sh || true",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "typecheck:function": "tsc --noEmit -p tsconfig.function.json",
+    "build:iframe": "bun ./scripts/build-iframe.ts"
+  },
+  "dependencies": {
+    "@k9o/extension-runtime": "^1.7.0",
+    "@k9o/extension-manifest": "^1.7.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "bun-types": "^1.1.0",
+    "react": "^19.2.6",
+    "react-dom": "^19.2.6",
+    "typescript": "^5.6.0"
+  }
+}
